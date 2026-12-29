@@ -5,10 +5,10 @@ import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { spawnSync } from 'node:child_process';
 
-import { getKeys, parseValue, render, type Mode } from './env.js';
+import { getKeys, parseValue, render } from './env.js';
 import { checkGitignore } from './gitignore.js';
 
-type Config = { name: string; mode: Mode };
+type Config = { name: string };
 
 const cwd = process.cwd();
 const configPath = join(cwd, '.wao.json');
@@ -17,34 +17,29 @@ const help = `Usage: wao <command>\n\nCommands:\n  init                 Set up t
 function askInterface() { return createInterface({ input: stdin, output: stdout }); }
 function getConfig(): Config {
   if (!existsSync(configPath)) throw new Error('Run "wao init" first.');
-  return JSON.parse(readFileSync(configPath, 'utf8'));
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  if ('mode' in config) throw new Error('Legacy project detected. Migrate types/env.ts to Zod before removing mode from .wao.json.');
+  return config;
 }
 function files() { return readdirSync(cwd).filter(f => /^\.env(?:\..+)?$/.test(f) && !f.endsWith('.d.ts')).sort(); }
 async function init() {
   if (existsSync(configPath) || existsSync(target)) throw new Error('.wao.json or types/env.ts already exists; initialization would overwrite it.');
   const rl = askInterface();
-  let name: string, mode: Mode = 'plain';
+  let name: string;
   try {
-    name = (await rl.question('What is the name which value as env variable? (default "env")\n> ')).trim() || 'env';
-    if (!/^[A-Za-z_$][\w$]*$/.test(name) || new Set(['default','class','const','let','var','function','export','import','new','return','delete','await','yield','enum','interface','package','private','protected','public','static','implements','extends','super','this','throw','try','catch','finally','if','else','for','while','do','switch','case','break','continue','in','instanceof','typeof','void','with','debugger','null','true','false']).has(name)) throw new Error('The name must be a valid TypeScript variable name.');
-    if (/^y(?:es)?$/i.test((await rl.question('Would you like to use @t3-oss/env-*? [y|N] ')).trim())) {
-      const choice = (await rl.question('Which module do you select? [nextjs/core] ')).trim().toLowerCase();
-      if (!['nextjs', 'core'].includes(choice)) throw new Error('Choose nextjs or core.');
-      mode = choice as Mode;
-    }
+    name = (await rl.question('Export name? (default "env")\n> ')).trim() || 'env';
+    if (!/^[A-Za-z_$][\w$]*$/.test(name) || new Set(['z','schema','process','arguments','eval','default','class','const','let','var','function','export','import','new','return','delete','await','yield','enum','interface','package','private','protected','public','static','implements','extends','super','this','throw','try','catch','finally','if','else','for','while','do','switch','case','break','continue','in','instanceof','typeof','void','with','debugger','null','true','false']).has(name)) throw new Error('The name must be a valid TypeScript variable name.');
   } finally { rl.close(); }
-  if (mode !== 'plain') {
-    const result = spawnSync('npm', ['install', `@t3-oss/env-${mode}`, 'zod'], { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
-    if (result.error || result.status !== 0) throw new Error('Dependency installation failed; initialization was not completed.');
-  }
+  const result = spawnSync('npm', ['install', 'zod'], { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
+  if (result.error || result.status !== 0) throw new Error('Zod installation failed; initialization was not completed.');
   mkdirSync(join(cwd, 'types'), { recursive: true });
-  writeFileSync(target, render(name, mode, []), { flag: 'wx' });
-  writeFileSync(configPath, JSON.stringify({ name, mode }, null, 2) + '\n', { flag: 'wx' });
+  writeFileSync(target, render(name), { flag: 'wx' });
+  writeFileSync(configPath, JSON.stringify({ name }, null, 2) + '\n', { flag: 'wx' });
   checkGitignore(cwd, [...files(), '.env']);
   console.log('Created .wao.json and types/env.ts.');
 }
 async function add(arg?: string) {
-  const config = getConfig();
+  getConfig();
   const match = arg?.match(/^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/);
   if (!match || match[1] === '__proto__') throw new Error('Usage: wao add KEY=VALUE (KEY must be a valid environment variable name).');
   const key = match[1]!;
@@ -64,11 +59,7 @@ async function add(arg?: string) {
     if (!numbers.length || numbers.some(n => !/^\d+$/.test(n) || +n < 1 || +n > selected.length)) throw new Error('Select at least one valid file number.');
     selected = [...new Set(numbers.map(n => selected[+n - 1]!))];
   }
-  let updatedSource = source.replace('  // wao:end', `  ${key}: ${config.mode === 'plain' ? `process.env.${key}` : 'z.string()'},\n  // wao:end`);
-  if (config.mode === 'nextjs') {
-    if (!updatedSource.includes('    // wao:runtime-end')) throw new Error('Could not find wao runtime markers in types/env.ts.');
-    updatedSource = updatedSource.replace('    // wao:runtime-end', `    ${key}: process.env.${key},\n    // wao:runtime-end`);
-  }
+  const updatedSource = source.replace('  // wao:end', `  ${key}: z.string().min(1),\n  // wao:end`);
   const updates = selected.map(file => {
     const path = join(cwd, file);
     const old = existsSync(path) ? readFileSync(path, 'utf8') : '';

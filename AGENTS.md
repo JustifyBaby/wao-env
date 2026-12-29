@@ -6,19 +6,9 @@
 
 ```
 $ npx wao init
-What is the name which value as env variable? (default "env")
+Export name? (default "env")
 >
-Would you like to use @t3-oss/env-\*?
-[y|N]
-
-# if you select y
-`
-Which module do you select?
-- nextjs
-- core
-`
--> install package which user selected.
-
+-> npm install zod
 -> insert schema and template to `types/env.ts`
 
 $ npx wao add AUTH_EMAIL="abc123@example.com"
@@ -31,7 +21,7 @@ Which files do you select? (Not only one)
 - .env.example
 `
 -> Append to .env.* which you select
-and insert schema to `types/env.ts` as string in default
+and insert schema to `types/env.ts` using z.string().min(1) and validate with schema.parse(process.env)
 
 npx wao list
 AUTH_EMAIL=****** (exist) # 値があるときは*6つでマスク `(exist)`は緑、ない時はAUTH_EMAIL= (not exist)で`(not exist)は赤`

@@ -10,10 +10,10 @@ function interactive(cwd, args, answers) {
   return new Promise((resolveResult, reject) => {
     const child = spawn(process.execPath, [cli, ...args], { cwd });
     let out = '', err = '', index = 0;
-    const prompts = args[0] === 'init' ? ['> ', '[y|N] '] : ['> '];
+    if (args[0] === 'init') writeFileSync(join(cwd, 'package.json'), '{"private":true,"type":"module"}');
     child.stdout.on('data', data => {
       out += data;
-      if (index < answers.length && out.includes(prompts[index])) {
+      if (index < answers.length && out.includes('> ')) {
         out = '';
         child.stdin.write(`${answers[index++]}\n`);
       }
@@ -23,14 +23,31 @@ function interactive(cwd, args, answers) {
     child.on('close', code => resolveResult({ code, out, err }));
   });
 }
-test('initialize, add, list, and prevent overwrites', async () => {
+test('initialize, add, list, and prevent overwrites', { timeout: 30000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wao-test-'));
   try {
-    const init = await interactive(cwd, ['init'], ['settings', 'n']);
+    const init = await interactive(cwd, ['init'], ['settings']);
     assert.equal(init.code, 0, init.err);
     const firstAdd = run(cwd, 'add', 'AUTH_EMAIL=abc123@example.com');
     assert.equal(firstAdd.status, 0, firstAdd.stderr);
-    assert.match(readFileSync(join(cwd, 'types/env.ts'), 'utf8'), /export const settings[\s\S]*AUTH_EMAIL: process.env.AUTH_EMAIL/);
+    const source = readFileSync(join(cwd, 'types/env.ts'), 'utf8');
+    assert.match(source, /AUTH_EMAIL: z\.string\(\)\.min\(1\)/);
+    writeFileSync(join(cwd, 'env.mjs'), source);
+    const validate = value => {
+      const env = { ...process.env };
+      delete env.AUTH_EMAIL;
+      if (value !== undefined) env.AUTH_EMAIL = value;
+      return spawnSync('node', ['--input-type=module', '-e',
+        "import { settings } from './env.mjs'; console.log(settings.AUTH_EMAIL)"], { cwd, env, encoding: 'utf8' });
+    };
+    const valid = validate('test@example.com');
+    assert.equal(valid.status, 0, valid.stderr);
+    assert.equal(valid.stdout.trim(), 'test@example.com');
+    for (const value of [undefined, '']) {
+      const invalid = validate(value);
+      assert.notEqual(invalid.status, 0);
+      assert.match(invalid.stderr, /ZodError/);
+    }
     assert.match(readFileSync(join(cwd, '.env'), 'utf8'), /AUTH_EMAIL="abc123@example.com"/);
     const listing = run(cwd, 'list');
     assert.match(listing.stdout, /AUTH_EMAIL=\*{6} \(exist\)/);
@@ -44,7 +61,7 @@ test('initialize, add, list, and prevent overwrites', async () => {
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('checks ignored, unignored, and already tracked environment files', async () => {
+test('checks ignored, unignored, and already tracked environment files', { timeout: 30000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wao-git-test-'));
   const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
   try {
@@ -52,7 +69,7 @@ test('checks ignored, unignored, and already tracked environment files', async (
     writeFileSync(join(cwd, '.gitignore'), '.env\n.env.tracked\n');
     writeFileSync(join(cwd, '.env.tracked'), '');
     assert.equal(git('add', '-f', '.env.tracked').status, 0);
-    const init = await interactive(cwd, ['init'], ['env', 'n']);
+    const init = await interactive(cwd, ['init'], ['env']);
     assert.equal(init.code, 0, init.err);
     assert.match(init.err, /\.env\.tracked is already tracked/);
     assert.doesNotMatch(init.err, /wao: \.env is not ignored/);
@@ -65,10 +82,10 @@ test('checks ignored, unignored, and already tracked environment files', async (
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('warns when Git cannot be checked', async () => {
+test('warns when Git cannot be checked', { timeout: 30000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wao-no-git-test-'));
   try {
-    const init = await interactive(cwd, ['init'], ['env', 'n']);
+    const init = await interactive(cwd, ['init'], ['env']);
     assert.equal(init.code, 0, init.err);
     assert.match(init.err, /Could not check Git ignore rules/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
