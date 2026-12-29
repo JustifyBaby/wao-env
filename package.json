@@ -1,0 +1,27 @@
+{
+  "name": "wao-env",
+  "version": "0.1.0",
+  "description": "Add environment variables with a type-safe TypeScript interface",
+  "type": "module",
+  "bin": {
+    "wao": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun run build && bun test",
+    "prepack": "npm run build"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}
