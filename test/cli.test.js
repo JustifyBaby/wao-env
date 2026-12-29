@@ -43,3 +43,33 @@ test('initialize, add, list, and prevent overwrites', async () => {
     assert.match(run(cwd, 'list').stdout, /EMPTY= \(not exist\)/);
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('checks ignored, unignored, and already tracked environment files', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'wao-git-test-'));
+  const git = (...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  try {
+    assert.equal(git('init', '-q').status, 0);
+    writeFileSync(join(cwd, '.gitignore'), '.env\n.env.tracked\n');
+    writeFileSync(join(cwd, '.env.tracked'), '');
+    assert.equal(git('add', '-f', '.env.tracked').status, 0);
+    const init = await interactive(cwd, ['init'], ['env', 'n']);
+    assert.equal(init.code, 0, init.err);
+    assert.match(init.err, /\.env\.tracked is already tracked/);
+    assert.doesNotMatch(init.err, /wao: \.env is not ignored/);
+
+    writeFileSync(join(cwd, '.env.example'), '');
+    const added = await interactive(cwd, ['add', 'KEY=example_sensitive_value_123'], ['1']);
+    assert.equal(added.code, 0, added.err);
+    assert.match(added.err, /\.env\.example is not ignored/);
+    assert.doesNotMatch(added.err, /example_sensitive_value_123/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});
+
+test('warns when Git cannot be checked', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'wao-no-git-test-'));
+  try {
+    const init = await interactive(cwd, ['init'], ['env', 'n']);
+    assert.equal(init.code, 0, init.err);
+    assert.match(init.err, /Could not check Git ignore rules/);
+  } finally { rmSync(cwd, { recursive: true, force: true }); }
+});

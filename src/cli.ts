@@ -6,6 +6,7 @@ import { stdin, stdout } from 'node:process';
 import { spawnSync } from 'node:child_process';
 
 import { getKeys, parseValue, render, type Mode } from './env.js';
+import { checkGitignore } from './gitignore.js';
 
 type Config = { name: string; mode: Mode };
 
@@ -39,6 +40,7 @@ async function init() {
   mkdirSync(join(cwd, 'types'), { recursive: true });
   writeFileSync(target, render(name, mode, []), { flag: 'wx' });
   writeFileSync(configPath, JSON.stringify({ name, mode }, null, 2) + '\n', { flag: 'wx' });
+  checkGitignore(cwd, [...files(), '.env']);
   console.log('Created .wao.json and types/env.ts.');
 }
 async function add(arg?: string) {
@@ -73,6 +75,7 @@ async function add(arg?: string) {
     if (new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`, 'm').test(old)) throw new Error(`${key} already exists in ${file}; no files were changed.`);
     return { path, text: old + (old && !old.endsWith('\n') ? '\n' : '') + `${key}=${JSON.stringify(value)}\n` };
   });
+  checkGitignore(cwd, selected);
   for (const update of updates) writeFileSync(update.path, update.text);
   writeFileSync(target, updatedSource);
   console.log(`Added ${key} to ${selected.join(', ')} and types/env.ts.`);
