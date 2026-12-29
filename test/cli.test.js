@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { readdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -10,7 +10,6 @@ function interactive(cwd, args, answers) {
   return new Promise((resolveResult, reject) => {
     const child = spawn('node', [cli, ...args], { cwd });
     let out = '', err = '', index = 0;
-    if (args[0] === 'init') writeFileSync(join(cwd, 'package.json'), '{"private":true,"type":"module"}');
     child.stdout.on('data', data => {
       out += data;
       if (index < answers.length && out.includes('> ')) {
@@ -26,7 +25,12 @@ function interactive(cwd, args, answers) {
 test('initialize, add, list, and prevent overwrites', { timeout: 30000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wao-test-'));
   try {
+    // Prepare the runtime dependency explicitly for the generated schema test.
+    writeFileSync(join(cwd, 'package.json'), '{"private":true,"type":"module"}');
+    const setup = spawnSync('npm install zod --ignore-scripts --no-audit --no-fund', { cwd, shell: true, encoding: 'utf8' });
+    assert.equal(setup.status, 0, setup.stderr);
     const init = await interactive(cwd, ['init'], ['settings']);
+    assert.doesNotMatch(init.err, /Zod was not found/);
     assert.equal(init.code, 0, init.err);
     const masked = await interactive(cwd, ['add', '-s', 'VAR_NAME'], ['abcX\x7f=12']);
     assert.equal(masked.code, 0, masked.err);
@@ -98,11 +102,18 @@ test('checks ignored, unignored, and already tracked environment files', { timeo
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('warns when Git cannot be checked', { timeout: 30000 }, async () => {
+test('initializes a linked project without installing Zod and warns when Git is unavailable', { timeout: 30000 }, async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'wao-no-git-test-'));
   try {
+    const manifest = JSON.stringify({ devDependencies: { 'wao-env': 'link:../wao-env' } });
+    writeFileSync(join(cwd, 'package.json'), manifest);
+    writeFileSync(join(cwd, 'pnpm-lock.yaml'), 'lockfileVersion: 9');
     const init = await interactive(cwd, ['init'], ['env']);
     assert.equal(init.code, 0, init.err);
     assert.match(init.err, /Could not check Git ignore rules/);
+    assert.match(init.err, /Zod was not found/);
+    assert.deepEqual(readdirSync(cwd).sort(), ['.wao.json', 'types', 'package.json', 'pnpm-lock.yaml'].sort());
+    assert.equal(readFileSync(join(cwd, 'package.json'), 'utf8'), manifest);
+    assert.equal(readFileSync(join(cwd, 'pnpm-lock.yaml'), 'utf8'), 'lockfileVersion: 9');
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });

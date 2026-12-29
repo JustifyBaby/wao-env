@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { emitKeypressEvents, type Key } from 'node:readline';
 import { stdin, stdout } from 'node:process';
-import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 
 import { getKeys, parseValue, render } from './env.js';
 import { checkGitignore } from './gitignore.js';
@@ -31,13 +31,16 @@ async function init() {
     name = (await rl.question('Export name? (default "env")\n> ')).trim() || 'env';
     if (!/^[A-Za-z_$][\w$]*$/.test(name) || new Set(['z','schema','process','arguments','eval','default','class','const','let','var','function','export','import','new','return','delete','await','yield','enum','interface','package','private','protected','public','static','implements','extends','super','this','throw','try','catch','finally','if','else','for','while','do','switch','case','break','continue','in','instanceof','typeof','void','with','debugger','null','true','false']).has(name)) throw new Error('The name must be a valid TypeScript variable name.');
   } finally { rl.close(); }
-  const result = spawnSync('npm', ['install', 'zod'], { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
-  if (result.error || result.status !== 0) throw new Error('Zod installation failed; initialization was not completed.');
   mkdirSync(join(cwd, 'types'), { recursive: true });
   writeFileSync(target, render(name), { flag: 'wx' });
   writeFileSync(configPath, JSON.stringify({ name }, null, 2) + '\n', { flag: 'wx' });
   checkGitignore(cwd, [...files(), '.env']);
   console.log('Created .wao.json and types/env.ts.');
+  try {
+    createRequire(target).resolve('zod');
+  } catch {
+    console.warn('Zod was not found. Install zod with your package manager (e.g. pnpm add zod).');
+  }
 }
 async function askSecret(name: string): Promise<string> {
   const raw = stdin.isRaw;

@@ -8,7 +8,7 @@
 $ npx wao init
 Export name? (default "env")
 >
--> npm install zod
+-> Warn if Zod is unavailable. Never install dependencies automatically.
 -> insert schema and template to `types/env.ts`
 
 $ npx wao add AUTH_EMAIL="abc123@example.com"
