@@ -8,7 +8,7 @@ const cli = resolve('dist/cli.js');
 function run(cwd, ...args) { return spawnSync(process.execPath, [cli, ...args], { cwd, encoding: 'utf8' }); }
 function interactive(cwd, args, answers) {
   return new Promise((resolveResult, reject) => {
-    const child = spawn(process.execPath, [cli, ...args], { cwd });
+    const child = spawn('node', [cli, ...args], { cwd });
     let out = '', err = '', index = 0;
     if (args[0] === 'init') writeFileSync(join(cwd, 'package.json'), '{"private":true,"type":"module"}');
     child.stdout.on('data', data => {
@@ -28,6 +28,13 @@ test('initialize, add, list, and prevent overwrites', { timeout: 30000 }, async 
   try {
     const init = await interactive(cwd, ['init'], ['settings']);
     assert.equal(init.code, 0, init.err);
+    const masked = await interactive(cwd, ['add', '-s', 'VAR_NAME'], ['abcX\x7f=12']);
+    assert.equal(masked.code, 0, masked.err);
+    assert.match(masked.out, /\*{4}\x08 \x08\*{3}/);
+    assert.doesNotMatch(masked.out + masked.err, /abc/);
+    assert.match(readFileSync(join(cwd, '.env'), 'utf8'), /VAR_NAME="abc=12"/);
+    assert.match(readFileSync(join(cwd, 'types/env.ts'), 'utf8'), /VAR_NAME: z.string\(\).min\(1\)/);
+    assert.notEqual(run(cwd, 'add', '-s', 'BAD=value').status, 0);
     const firstAdd = run(cwd, 'add', 'AUTH_EMAIL=abc123@example.com');
     assert.equal(firstAdd.status, 0, firstAdd.stderr);
     const source = readFileSync(join(cwd, 'types/env.ts'), 'utf8');
@@ -35,6 +42,7 @@ test('initialize, add, list, and prevent overwrites', { timeout: 30000 }, async 
     writeFileSync(join(cwd, 'env.mjs'), source);
     const validate = value => {
       const env = { ...process.env };
+      env.VAR_NAME = 'sample';
       delete env.AUTH_EMAIL;
       if (value !== undefined) env.AUTH_EMAIL = value;
       return spawnSync('node', ['--input-type=module', '-e',
@@ -55,6 +63,14 @@ test('initialize, add, list, and prevent overwrites', { timeout: 30000 }, async 
     assert.notEqual(run(cwd, 'add', 'AUTH_EMAIL=other').status, 0);
     assert.notEqual(run(cwd, 'init').status, 0);
     writeFileSync(join(cwd, '.env.example'), '');
+    const cancelled = await interactive(cwd, ['add', '-s', 'CANCELLED'], ['secret\x03']);
+    assert.notEqual(cancelled.code, 0);
+    assert.doesNotMatch(cancelled.out + cancelled.err, /secret/);
+    assert.doesNotMatch(readFileSync(join(cwd, 'types/env.ts'), 'utf8'), /CANCELLED/);
+    const selected = await interactive(cwd, ['add', '-s', 'TOKEN'], ['sample', '1']);
+    assert.equal(selected.code, 0, selected.err);
+    assert.match(readFileSync(join(cwd, '.env'), 'utf8'), /TOKEN="sample"/);
+    assert.equal(readFileSync(join(cwd, '.env.example'), 'utf8'), '');
     const added = await interactive(cwd, ['add', 'EMPTY='], ['1,2']);
     assert.equal(added.code, 0, added.err);
     assert.match(run(cwd, 'list').stdout, /EMPTY= \(not exist\)/);

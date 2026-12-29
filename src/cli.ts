@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { emitKeypressEvents, type Key } from 'node:readline';
 import { stdin, stdout } from 'node:process';
 import { spawnSync } from 'node:child_process';
 
@@ -13,7 +14,7 @@ type Config = { name: string };
 const cwd = process.cwd();
 const configPath = join(cwd, '.wao.json');
 const target = join(cwd, 'types', 'env.ts');
-const help = `Usage: wao <command>\n\nCommands:\n  init                 Set up types/env.ts\n  add KEY=VALUE        Add an environment variable\n  list                 Show variables without revealing their values\n  completion           Print Bash completion setup\n  help                 Show this help\n`;
+const help = `Usage: wao <command>\n\nCommands:\n  init                 Set up types/env.ts\n  add KEY=VALUE        Add an environment variable\n  add -s KEY           Prompt for a masked value\n  list                 Show variables without revealing their values\n  completion           Print Bash completion setup\n  help                 Show this help\n`;
 function askInterface() { return createInterface({ input: stdin, output: stdout }); }
 function getConfig(): Config {
   if (!existsSync(configPath)) throw new Error('Run "wao init" first.');
@@ -38,15 +39,53 @@ async function init() {
   checkGitignore(cwd, [...files(), '.env']);
   console.log('Created .wao.json and types/env.ts.');
 }
-async function add(arg?: string) {
+async function askSecret(name: string): Promise<string> {
+  const raw = stdin.isRaw;
+  const chars: string[] = [];
+  emitKeypressEvents(stdin);
+  if (stdin.isTTY) stdin.setRawMode(true);
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      function finish(value?: string) {
+        stdin.off('keypress', onKey);
+        stdin.off('end', cancel);
+        stdin.off('error', cancel);
+        if (value === undefined) reject(new Error('Input cancelled.'));
+        else resolve(value);
+      }
+      function cancel() { finish(); }
+      function onKey(text: string | undefined, key: Key) {
+        if (key.name === 'return' || key.name === 'enter') return finish(chars.join(''));
+        if (key.ctrl && (key.name === 'c' || key.name === 'd')) return cancel();
+        if (key.name === 'backspace') {
+          if (chars.pop()) stdout.write('\b \b');
+        } else if (text && !key.ctrl && !key.meta && !/[\x00-\x1f\x7f]/.test(text)) {
+          chars.push(text);
+          stdout.write('*');
+        }
+      }
+      stdin.on('keypress', onKey);
+      stdin.once('end', cancel);
+      stdin.once('error', cancel);
+      stdin.resume();
+      stdout.write('Value for ' + name + '\n> ');
+    });
+  } finally {
+    stdin.pause();
+    if (stdin.isTTY) stdin.setRawMode(raw);
+    stdout.write('\n');
+  }
+}
+
+async function add(arg: string, secret = false) {
   getConfig();
-  const match = arg?.match(/^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/);
-  if (!match || match[1] === '__proto__') throw new Error('Usage: wao add KEY=VALUE (KEY must be a valid environment variable name).');
+  const match = secret ? arg.match(/^([A-Za-z_][A-Za-z0-9_]*)$/) : arg.match(/^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$/);
+  if (!match || match[1] === '__proto__') throw new Error('Usage: wao add KEY=VALUE or wao add -s KEY (KEY must be a valid environment variable name).');
   const key = match[1]!;
-  const value = match[2]!;
   const source = readFileSync(target, 'utf8');
   const keys = getKeys(source);
   if (keys.includes(key)) throw new Error(`${key} is already registered.`);
+  const value = secret ? await askSecret(key) : match[2]!;
   let selected: string[] = files();
   if (!selected.length) selected = ['.env'];
   else if (selected.length > 1) {
@@ -90,7 +129,8 @@ function list() {
 async function main() {
   const [command = 'help', ...args] = process.argv.slice(2);
   if (command === 'init' && !args.length) await init();
-  else if (command === 'add' && args.length === 1) await add(args[0]);
+  else if (command === 'add' && args.length === 1) await add(args[0]!);
+  else if (command === 'add' && args.length === 2 && args[0] === '-s') await add(args[1]!, true);
   else if (command === 'list' && !args.length) list();
   else if (command === 'completion' && !args.length) console.log(`_wao_completion() {\n  if [ "\${COMP_CWORD}" -eq 1 ]; then\n    COMPREPLY=( $(compgen -W "init add list completion help --help --version" -- "\${COMP_WORDS[COMP_CWORD]}") )\n  fi\n}\ncomplete -F _wao_completion wao`);
   else if (['help', '--help', '-h'].includes(command) && !args.length) console.log(help);

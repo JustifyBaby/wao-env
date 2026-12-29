@@ -13,6 +13,8 @@ npx wao add 'AUTH_EMAIL=abc123@example.com'
 npx wao list
 ```
 
+値をシェル履歴に残したくない場合は `npx wao add -s VAR_NAME` を使います。次の行で入力した値は1文字ずつ `*` で表示されます。Enter で確定、Ctrl+C で中止します。選択したファイルには通常の `add` と同様に値が平文で保存されます。
+
 インストールせずに使う場合は、パッケージ名を指定します。
 
 ```sh
